@@ -1,0 +1,15 @@
+whatsapp-bridge/store/
+whatsapp-bridge/whatsapp-bridge
+whatsapp-bridge/whatsapp-bridge.exe
+*.db
+*.db-*
+*.sqlite
+api-key
+*.key
+.env
+.env.*
+logs/
+.venv/
+__pycache__/
+.DS_Store
+Thumbs.db

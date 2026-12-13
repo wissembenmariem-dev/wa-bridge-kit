@@ -1,0 +1,109 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bridge:
+    name: Bridge (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: whatsapp-bridge
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: whatsapp-bridge/go.mod
+          cache-dependency-path: whatsapp-bridge/go.sum
+      - run: gofmt -l . | tee /dev/stderr | (! read)
+        if: runner.os != 'Windows'
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go build -o bridge-bin .
+
+  mcp-server:
+    name: MCP server (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: whatsapp-mcp-server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - run: uv run python -m unittest discover -s tests -v
+
+  unix-scripts:
+    name: Unix scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck scripts/unix/*.sh
+      - name: wa_send.sh refuses to send without a bridge
+        run: |
+          echo hello > /tmp/m.txt
+          set +e
+          WA_BRIDGE_KEY=x scripts/unix/wa_send.sh 32470123456 /tmp/m.txt --yes
+          code=$?
+          set -e
+          test "$code" -eq 3
+
+  windows-scripts:
+    name: Windows scripts
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: whatsapp-bridge/go.mod
+          cache-dependency-path: whatsapp-bridge/go.sum
+      - name: Parse with Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $failed = $false
+          Get-ChildItem scripts/windows/*.ps1 | ForEach-Object {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errors) | Out-Null
+            if ($errors) { $errors | ForEach-Object { Write-Host "$($_.Extent.File):$($_.Extent.StartLineNumber) $($_.Message)" }; $failed = $true }
+          }
+          if ($failed) { exit 1 }
+      - name: PSScriptAnalyzer
+        shell: pwsh
+        run: Invoke-ScriptAnalyzer -Path scripts/windows -Severity Error -EnableExit
+      - name: wa_send.ps1 refuses to send without a bridge
+        shell: powershell
+        run: |
+          Set-Content -Encoding UTF8 "$env:TEMP\m.txt" "hello"
+          $env:WA_BRIDGE_KEY = 'x'
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/wa_send.ps1 -Number 32470123456 -File "$env:TEMP\m.txt" -Yes
+          if ($LASTEXITCODE -ne 3) { throw "expected exit code 3, got $LASTEXITCODE" }
+      - name: start-bridge.ps1 builds, creates the key and the databases
+        shell: powershell
+        run: |
+          $p = Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','scripts/windows/start-bridge.ps1' -PassThru -RedirectStandardOutput "$env:TEMP\bridge.out" -RedirectStandardError "$env:TEMP\bridge.err"
+          $deadline = (Get-Date).AddMinutes(4)
+          while ((Get-Date) -lt $deadline -and -not (Test-Path 'whatsapp-bridge\store\whatsapp.db')) { Start-Sleep -Seconds 5 }
+          Start-Sleep -Seconds 5
+          Get-Process whatsapp-bridge -ErrorAction SilentlyContinue | Stop-Process -Force
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Get-Content "$env:TEMP\bridge.out", "$env:TEMP\bridge.err" -ErrorAction SilentlyContinue | Select-Object -Last 20
+          foreach ($f in @("$env:USERPROFILE\.config\wa-bridge\api-key", 'whatsapp-bridge\whatsapp-bridge.exe', 'whatsapp-bridge\store\whatsapp.db', 'whatsapp-bridge\store\messages.db')) {
+            if (-not (Test-Path $f)) { throw "missing: $f" }
+          }
