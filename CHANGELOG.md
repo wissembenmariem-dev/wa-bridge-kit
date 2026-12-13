@@ -20,6 +20,7 @@ First release, forked from [lharries/whatsapp-mcp](https://github.com/lharries/w
 - SQLite driver switched to `modernc.org/sqlite`: no CGO or C compiler needed.
 - whatsmeow and dependencies updated to December 2026.
 - MCP server sends the API key and uses a 60 s timeout.
+- MCP server pinned to Python 3.12 (`.python-version`): some dependencies have no wheels for newer versions yet.
 
 ### Removed
 - Logging of outgoing message contents.
