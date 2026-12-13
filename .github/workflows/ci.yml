@@ -28,8 +28,12 @@ jobs:
         with:
           go-version-file: whatsapp-bridge/go.mod
           cache-dependency-path: whatsapp-bridge/go.sum
-      - run: gofmt -l . | tee /dev/stderr | (! read)
+      - name: gofmt
         if: runner.os != 'Windows'
+        run: |
+          out="$(gofmt -l .)"
+          echo "$out"
+          test -z "$out"
       - run: go vet ./...
       - run: go test ./...
       - run: go build -o bridge-bin .
@@ -92,8 +96,10 @@ jobs:
         run: |
           Set-Content -Encoding UTF8 "$env:TEMP\m.txt" "hello"
           $env:WA_BRIDGE_KEY = 'x'
-          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/wa_send.ps1 -Number 32470123456 -File "$env:TEMP\m.txt" -Yes
-          if ($LASTEXITCODE -ne 3) { throw "expected exit code 3, got $LASTEXITCODE" }
+          $p = Start-Process powershell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'scripts/windows/wa_send.ps1', '-Number', '32470123456', '-File', "$env:TEMP\m.txt", '-Yes') -NoNewWindow -Wait -PassThru
+          Write-Host "exit code: $($p.ExitCode)"
+          if ($p.ExitCode -ne 3) { throw "expected exit code 3, got $($p.ExitCode)" }
+          exit 0
       - name: start-bridge.ps1 builds, creates the key and the databases
         shell: powershell
         run: |
@@ -107,3 +113,4 @@ jobs:
           foreach ($f in @("$env:USERPROFILE\.config\wa-bridge\api-key", 'whatsapp-bridge\whatsapp-bridge.exe', 'whatsapp-bridge\store\whatsapp.db', 'whatsapp-bridge\store\messages.db')) {
             if (-not (Test-Path $f)) { throw "missing: $f" }
           }
+          exit 0
